@@ -2,10 +2,13 @@ package bos_storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 
+	"github.com/baidubce/bce-sdk-go/bce"
 	"github.com/baidubce/bce-sdk-go/services/bos"
 	"github.com/storage-lock/go-storage"
 )
@@ -87,24 +90,37 @@ func (x *BOSConnectionManager) objectKey(lockId string, keyPrefix string) string
 	return fmt.Sprintf("%s/lock/%s", keyPrefix, lockId)
 }
 
-// isBosPreconditionError 检查是否为前置条件失败
+// isBosPreconditionError 检查是否为前置条件失败。
+//
+// 先用 BOS SDK 的类型化服务端错误（Code / StatusCode）判定；修复前靠字符串匹配，
+// 宽泛的 "condition" 子串会把真实故障翻译成 ErrVersionMiss，上层无限重试而掩盖故障。
 func isBosPreconditionError(err error) bool {
 	if err == nil {
 		return false
 	}
+	var svc *bce.BceServiceError
+	if errors.As(err, &svc) {
+		return svc.Code == bce.EPRECONDITION_FAILED ||
+			svc.StatusCode == http.StatusPreconditionFailed ||
+			svc.StatusCode == http.StatusConflict
+	}
 	errStr := err.Error()
 	return strings.Contains(errStr, "PreconditionFailed") ||
-		strings.Contains(errStr, "412") ||
-		strings.Contains(errStr, "condition")
+		strings.Contains(errStr, "412")
 }
 
-// isBosNotFoundError 检查是否为对象不存在
+// isBosNotFoundError 检查是否为对象不存在。
+// 修复前匹配裸 "404"：网关/代理返回的 404 页面会被当成"记录不存在"，
+// 上层据此认为锁是空的并去抢占，破坏互斥性。
 func isBosNotFoundError(err error) bool {
 	if err == nil {
 		return false
 	}
+	var svc *bce.BceServiceError
+	if errors.As(err, &svc) {
+		return svc.Code == "NoSuchKey" || svc.StatusCode == http.StatusNotFound
+	}
 	errStr := err.Error()
 	return strings.Contains(errStr, "NoSuchKey") ||
-		strings.Contains(errStr, "404") ||
 		strings.Contains(errStr, "does not exist")
 }

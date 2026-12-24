@@ -157,7 +157,8 @@ func TestBOSStorage_UpdateWithVersion(t *testing.T) {
 		return &api.GetObjectResult{Body: io.NopCloser(bytes.NewReader(bosEncodeValue(1, lockJSON("owner"))))}, nil
 	}
 	bosPutObjectFromBytes = func(*bos.Client, string, string, []byte) (string, error) {
-		return "", errors.New("condition failed")
+		// 类型化的 BOS 服务端错误：T3 修复后按 Code/StatusCode 判定，而不是字符串包含
+		return "", bce.NewBceServiceError(bce.EPRECONDITION_FAILED, "precondition failed", "req", 412)
 	}
 	assert.ErrorIs(t, s.UpdateWithVersion(ctx, "id", 1, 2, info), storage_lock.ErrVersionMiss)
 
@@ -217,7 +218,7 @@ func TestBOSStorage_Get(t *testing.T) {
 	ctx := context.Background()
 
 	bosGetObject = func(*bos.Client, string, string) (*api.GetObjectResult, error) {
-		return nil, errors.New("404")
+		return nil, bce.NewBceServiceError("NoSuchKey", "not found", "req", 404)
 	}
 	_, err := s.Get(ctx, "id")
 	assert.ErrorIs(t, err, storage_lock.ErrLockNotFound)

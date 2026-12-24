@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/baidubce/bce-sdk-go/bce"
 	"github.com/baidubce/bce-sdk-go/services/bos"
 	"github.com/storage-lock/go-storage"
 	"github.com/stretchr/testify/assert"
@@ -87,14 +88,24 @@ func TestBOSStorage_OfflineBranches(t *testing.T) {
 	assert.Error(t, err)
 
 	assert.False(t, isBosPreconditionError(nil))
+	// 类型化的 BCE 服务端错误：按 Code / StatusCode 判定（T3 修复后的首选路径）
+	assert.True(t, isBosPreconditionError(bce.NewBceServiceError(bce.EPRECONDITION_FAILED, "x", "r", 412)))
+	assert.True(t, isBosPreconditionError(bce.NewBceServiceError("Other", "x", "r", 412)))
+	assert.False(t, isBosPreconditionError(bce.NewBceServiceError("ServiceUnavailable", "x", "r", 503)))
+	// 字符串回退：只保留精确短语
 	assert.True(t, isBosPreconditionError(errors.New("PreconditionFailed")))
 	assert.True(t, isBosPreconditionError(errors.New("status 412")))
-	assert.True(t, isBosPreconditionError(errors.New("condition failed")))
+	// T3 修复：宽泛的 "condition" 子串不再算条件失败，否则真实故障会被当成 CAS 冲突无限重试
+	assert.False(t, isBosPreconditionError(errors.New("condition failed")))
 	assert.False(t, isBosPreconditionError(errors.New("other")))
 	assert.False(t, isBosNotFoundError(nil))
+	assert.True(t, isBosNotFoundError(bce.NewBceServiceError("NoSuchKey", "x", "r", 404)))
+	assert.True(t, isBosNotFoundError(bce.NewBceServiceError("Other", "x", "r", 404)))
+	assert.False(t, isBosNotFoundError(bce.NewBceServiceError("BadGateway", "x", "r", 502)))
 	assert.True(t, isBosNotFoundError(errors.New("NoSuchKey")))
-	assert.True(t, isBosNotFoundError(errors.New("404")))
 	assert.True(t, isBosNotFoundError(errors.New("does not exist")))
+	// T3 修复：裸 "404" 不再命中（网关/代理 404 页面不代表对象不存在）
+	assert.False(t, isBosNotFoundError(errors.New("404")))
 	assert.False(t, isBosNotFoundError(errors.New("other")))
 
 	plain, err := NewBOSStorage(context.Background(), &BOSStorageOptions{
